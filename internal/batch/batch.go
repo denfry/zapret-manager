@@ -1,5 +1,5 @@
 // Package batch turns a zapret strategy file (general*.bat) into the winws.exe
-// argument string exactly as cmd.exe would execute it: %VAR% expansion,
+// (or zapret2 winws2.exe) argument string exactly as cmd.exe would execute it: %VAR% expansion,
 // ^-continuations joined, ^x unescaped outside quotes.
 //
 // The output goes into the binPath of the zapret service (LocalSystem) and
@@ -21,46 +21,62 @@ var (
 
 // Errors returned by ExtractWinwsArgs.
 var (
-	ErrNoWinws = errors.New("нет строки запуска winws.exe")
-	ErrNoArgs  = errors.New("у winws.exe нет аргументов")
+	ErrNoWinws = errors.New("нет строки запуска winws.exe / winws2.exe")
+	ErrNoArgs  = errors.New("у winws нет аргументов")
 )
 
-// ExtractWinwsArgs finds the first non-comment logical line that starts
-// winws.exe and returns its expanded arguments. vars are matched
-// case-insensitively and must be given with lower-case keys; dp0 is the value
-// of %~dp0 (release folder with a trailing backslash).
-//
-// The launch line is the first one that mentions "winws.exe" and has arguments:
-// lines like `taskkill /IM "winws.exe"` are skipped. Redirections and command
-// separators after the arguments (>nul 2>&1, & …, | …) are not winws arguments
-// and are cut off, as cmd.exe would.
+// WinwsExes are the executables a strategy may start: winws.exe (zapret,
+// releases up to 1.x) and winws2.exe (zapret2, Lua strategies, 2.0.0+).
+var WinwsExes = []string{"winws.exe", "winws2.exe"}
+
+// ExtractWinwsArgs is ExtractLaunch without the executable name.
 func ExtractWinwsArgs(content string, vars map[string]string, dp0 string) (string, error) {
+	_, args, err := ExtractLaunch(content, vars, dp0)
+	return args, err
+}
+
+// ExtractLaunch finds the first non-comment logical line that starts
+// winws.exe or winws2.exe and returns that executable's lower-case file name
+// and its expanded arguments. vars are matched case-insensitively and must be
+// given with lower-case keys; dp0 is the value of %~dp0 (release folder with a
+// trailing backslash).
+//
+// The launch line is the first one that mentions "winws.exe" (or "winws2.exe")
+// and has arguments: lines like `taskkill /IM "winws.exe"` are skipped.
+// Redirections and command separators after the arguments (>nul 2>&1, & …, | …)
+// are not winws arguments and are cut off, as cmd.exe would.
+func ExtractLaunch(content string, vars map[string]string, dp0 string) (exe, args string, err error) {
 	sawWinws := false
 	for _, line := range logicalLines(content) {
 		low := asciiLower(line)
 		if isComment(low) {
 			continue
 		}
-		i := strings.Index(low, `winws.exe"`)
-		if i < 0 {
+		at, name := -1, ""
+		for _, e := range WinwsExes {
+			// `winws.exe"` is not a substring of `winws2.exe"` and vice versa
+			if i := strings.Index(low, e+`"`); i >= 0 && (at < 0 || i < at) {
+				at, name = i+len(e)+1, e
+			}
+		}
+		if at < 0 {
 			continue
 		}
 		sawWinws = true
-		rest := line[i+len(`winws.exe"`):]
-		expanded, err := ExpandVars(rest, vars, dp0)
+		expanded, err := ExpandVars(line[at:], vars, dp0)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		args := strings.TrimSpace(UnescapeCarets(cutOperators(expanded)))
 		if !strings.Contains(args, "--") {
 			continue
 		}
-		return args, nil
+		return name, args, nil
 	}
 	if sawWinws {
-		return "", ErrNoArgs
+		return "", "", ErrNoArgs
 	}
-	return "", ErrNoWinws
+	return "", "", ErrNoWinws
 }
 
 // isComment: строка — комментарий cmd.exe (::, rem, @rem; после rem — пробел,
@@ -98,18 +114,26 @@ func cutOperators(s string) string {
 }
 
 // logicalLines joins physical lines ending with an odd number of carets
-// (a trailing ^ is a continuation, ^^ is a literal caret).
+// (a trailing ^ is a continuation, ^^ is a literal caret). An empty line right
+// after a continuation does not end it: cmd.exe reads on to the next line, and
+// zapret2 strategies (2.0.0+) separate their --new blocks with such lines.
 func logicalLines(content string) []string {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	var logical []string
 	var cur strings.Builder
+	continuing := false
 	for ln := range strings.SplitSeq(content, "\n") {
 		ln = strings.TrimRight(ln, "\r")
+		if continuing && ln == "" {
+			continue
+		}
 		carets := len(ln) - len(strings.TrimRight(ln, "^"))
 		if carets%2 == 1 {
 			cur.WriteString(ln[:len(ln)-1])
+			continuing = true
 			continue
 		}
+		continuing = false
 		cur.WriteString(ln)
 		logical = append(logical, cur.String())
 		cur.Reset()

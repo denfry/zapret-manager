@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,6 +29,9 @@ func realReleaseDir(t *testing.T) string {
 	}
 	return dir
 }
+
+// quotedPathRe — абсолютный путь в кавычках внутри командной строки winws: ="C:\…" и =@"C:\…".
+var quotedPathRe = regexp.MustCompile(`=@?"([A-Za-z]:\\[^"]+)"`)
 
 // Все настоящие стратегии из релиза должны разбираться без ошибок и без остатков %VAR%.
 func TestRealStrategies(t *testing.T) {
@@ -51,11 +57,22 @@ func TestRealStrategies(t *testing.T) {
 			if strings.Contains(cmd, "%") || strings.Contains(cmd, "^") {
 				t.Errorf("%s: остались %% или ^: %s", s.Name, cmd)
 			}
-			if !strings.HasPrefix(cmd, `"`+filepath.Join(dir, "bin", "winws.exe")+`" --wf-`) {
+			if !strings.HasPrefix(cmd, `"`+filepath.Join(dir, "bin", "winws.exe")+`" --wf-`) &&
+				!strings.HasPrefix(cmd, `"`+filepath.Join(dir, "bin", "winws2.exe")+`" --chdir --wf-`) {
 				t.Errorf("%s: странное начало: %.120s", s.Name, cmd)
 			}
 			if strings.Count(cmd, `"`)%2 != 0 {
 				t.Errorf("%s: непарные кавычки", s.Name)
+			}
+			// каждый файл, на который ссылается строка (Lua, списки, .bin), должен быть на месте
+			for _, m := range quotedPathRe.FindAllStringSubmatch(cmd, -1) {
+				p := m[1]
+				if strings.HasSuffix(p, "-user.txt") || strings.HasSuffix(p, `ipset-all.txt`) {
+					continue // создаёт ensureUserLists при установке
+				}
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("%s: нет файла %s", s.Name, p)
+				}
 			}
 		}
 	}
@@ -216,4 +233,60 @@ func TestMatchesServiceBatInstall(t *testing.T) {
 		t.Fatalf("разное число аргументов: %d против %d", len(a), len(b))
 	}
 	t.Logf("%s: %d аргументов совпали", strategy, len(a))
+}
+
+func TestValidReleaseZapret2(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{`bin\winws2.exe`, `bin\WinDivert.dll`, `bin\WinDivert64.sys`, "service.bat", `lists\x.txt`, "general.bat"} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if validRelease(dir) {
+		t.Fatal("zapret2 без папки lua не должен считаться целым")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "lua"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !validRelease(dir) {
+		t.Fatal("zapret2 с папкой lua должен считаться целым")
+	}
+}
+
+func TestBuildCommandLineMissingExe(t *testing.T) {
+	dir := t.TempDir()
+	bat := filepath.Join(dir, "general.bat")
+	if err := os.WriteFile(bat, []byte("start \"\" \"%BIN%winws2.exe\" --wf-tcp-out=443\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildCommandLine(dir, Strategy{Name: "general", Path: bat}, zapretfmt.DisabledGameFilter()); err == nil || !strings.Contains(err.Error(), "winws2.exe") {
+		t.Fatalf("ждали ошибку про отсутствующий winws2.exe, получили %v", err)
+	}
+}
+
+func TestWfpInUse(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{&serviceStoppedError{name: "zapret", code: fwpEInUse}, true},
+		{fmt.Errorf("обёртка: %w", &serviceStoppedError{name: "zapret", code: fwpEInUse, atStart: true}), true},
+		{&serviceStoppedError{name: "zapret", code: 1}, false},
+		{errors.New("winws.exe завершился сразу: windivert: error opening filter: The object is referenced by other objects so cannot be deleted."), true},
+		{errors.New("winws.exe завершился сразу: windivert: error opening filter: Access is denied."), false},
+	}
+	for _, c := range cases {
+		if got := wfpInUse(c.err); got != c.want {
+			t.Errorf("%v: got %v", c.err, got)
+		}
+	}
+	// текст ошибки службы не поменялся — по нему пользователи ищут в журнале
+	if s := (&serviceStoppedError{name: "zapret", code: 2150760458}).Error(); s != "служба zapret сразу остановилась (код 2150760458)" {
+		t.Fatal(s)
+	}
 }

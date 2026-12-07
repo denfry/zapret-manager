@@ -7,7 +7,8 @@ Copilot, Gemini CLI, Aider и др.). `CLAUDE.md` импортирует это�
 ## Что это
 
 Один exe для Windows: консольная утилита и служба-сторож для
-[Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+[Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube)
+(релизы 1.x на winws.exe и zapret2 2.x на winws2.exe + Lua).
 Ставит zapret в службу, обновляет релиз/ipset/списки/hosts, расширяет охват (сервисы из
 каталога, свои сайты, «все сайты», игры), проверяет всё это настоящими запросами и сам
 подбирает стратегию, когда что-то отваливается.

@@ -31,7 +31,14 @@
   предварительного чтения (`changeService`). Не переходи на `mgr.Service.Config()/UpdateConfig()`.
 - **WinDivert.** При смене папки релиза драйвер нужно выгрузить (`removeWinDivert`) и дождаться
   исчезновения службы, иначе новый winws не стартует (ERROR_SERVICE_MARKED_FOR_DELETE).
-- **`killProcesses("winws.exe")`** убивает все winws в системе — так делает и service.bat.
+- **`killWinws()`** убивает все winws.exe и winws2.exe в системе — так делает и service.bat.
+  Имена exe — только из `batch.WinwsExes`; не пиши "winws.exe" литералом.
+- **zapret2.** `buildCommandLine` берёт exe из самой стратегии (`batch.ExtractLaunch`), для
+  winws2.exe первым ключом ставит `--chdir` (blobs.lua грузит .bin из текущей папки).
+  Режим YouTube WS — `zapretfmt.YoutubeWSVars`, повторяет `:youtube_ws_status` из service.bat 2.0.0;
+  при смене логики в новом service.bat сверить и обновить.
+- **FWP_E_IN_USE.** Служба zapret запускается только через `startZapret()`: при коде 0x8032000A
+  он выгружает WinDivert и повторяет запуск; `testStrategy` делает то же для тестового winws.
 - **Строки и регистр.** Для поиска по `.bat` используй `asciiLower`, не `strings.ToLower`:
   у файлов в CP1251 ToLower меняет длину строки, и индексы съезжают (была паника, найдена fuzzing'ом).
 - **Блокировки.** `updateState(fn)`: `fn` не должна вызывать `updateState` и долгие операции.

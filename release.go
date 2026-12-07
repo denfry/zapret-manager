@@ -328,10 +328,20 @@ func (a *App) fetchLatestVersion(ctx context.Context) (string, error) {
 // ---------- релизы ----------
 
 func validRelease(dir string) bool {
-	for _, f := range []string{`bin\winws.exe`, `bin\WinDivert.dll`, `bin\WinDivert64.sys`, `service.bat`} {
+	for _, f := range []string{`bin\WinDivert.dll`, `bin\WinDivert64.sys`, `service.bat`} {
 		if !fileExists(filepath.Join(dir, f)) {
 			return false
 		}
+	}
+	switch {
+	case fileExists(filepath.Join(dir, `bin\winws.exe`)):
+	case fileExists(filepath.Join(dir, `bin\winws2.exe`)):
+		// zapret2: стратегии подключают Lua-файлы из lua\
+		if !dirExists(filepath.Join(dir, "lua")) {
+			return false
+		}
+	default:
+		return false
 	}
 	if !dirExists(filepath.Join(dir, "lists")) {
 		return false
@@ -374,7 +384,7 @@ func (a *App) downloadRelease(ctx context.Context, ver string, force bool) (stri
 	}
 	if !validRelease(staging) {
 		_ = os.RemoveAll(staging)
-		return "", fmt.Errorf("в архиве %s нет bin\\winws.exe, WinDivert или стратегий", ver)
+		return "", fmt.Errorf("в архиве %s нет bin\\winws.exe (или winws2.exe с lua\\), WinDivert или стратегий", ver)
 	}
 	if err := os.Rename(staging, dest); err != nil {
 		_ = os.RemoveAll(staging)
@@ -392,6 +402,7 @@ func migrateUserFiles(oldDir, newDir string) error {
 		`lists\list-exclude-user.txt`,
 		`lists\ipset-exclude-user.txt`,
 		`utils\game_filter.enabled`,
+		`utils\youtube_ws.enabled`, // zapret2; в релизе 1.x его нет, при 1.x → 2.x тоже нечего переносить
 	} {
 		src := filepath.Join(oldDir, rel)
 		if fileExists(src) {

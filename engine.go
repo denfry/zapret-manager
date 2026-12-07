@@ -30,7 +30,7 @@ func (a *App) currentInstall() (relDir, strategy string) {
 	info := queryService(zapretSvcName)
 	if info.Exists && info.BinPath != "" {
 		exe := batch.ExeFromCmdline(info.BinPath)
-		if strings.EqualFold(filepath.Base(exe), "winws.exe") {
+		if slices.ContainsFunc(batch.WinwsExes, func(e string) bool { return strings.EqualFold(filepath.Base(exe), e) }) {
 			relDir = filepath.Dir(filepath.Dir(exe))
 			strategy = readRegistryStrategy()
 		}
@@ -72,18 +72,18 @@ func (a *App) applyStrategy(relDir, name string) error {
 	if err := stopService(zapretSvcName, 15*time.Second); err != nil {
 		return err
 	}
-	killProcesses("winws.exe")
+	killWinws()
 	if oldDir != "" && !samePath(oldDir, relDir) {
 		removeWinDivert()
 	}
 	if err := installZapretService(cmdline, s.Name); err != nil {
 		return err
 	}
-	err = startService(zapretSvcName)
+	err = startZapret()
 	if err != nil {
 		// драйвер WinDivert мог ещё выгружаться — одна повторная попытка
 		time.Sleep(3 * time.Second)
-		err = startService(zapretSvcName)
+		err = startZapret()
 	}
 	if err != nil {
 		// служба не говорит, что не так, — запустим ту же строку руками и покажем вывод winws
@@ -111,7 +111,7 @@ func (a *App) rollbackZapret(prev svcInfo, prevStrategy, failedCmdline, failedNa
 	if err := stopService(zapretSvcName, 15*time.Second); err != nil {
 		a.Log.Warnf("откат: %v", err)
 	}
-	killProcesses("winws.exe")
+	killWinws()
 	if !prev.Exists {
 		if err := deleteService(zapretSvcName); err != nil {
 			a.Log.Warnf("стратегия %s не запустилась, а службу zapret не удалить: %v", failedName, err)
@@ -139,7 +139,7 @@ func (a *App) rollbackZapret(prev svcInfo, prevStrategy, failedCmdline, failedNa
 		a.Log.Warnf("стратегия %s не запустилась — вернул прежнюю (%s), служба остаётся остановленной", failedName, orDash(prevStrategy))
 		return
 	}
-	if err := startService(zapretSvcName); err != nil {
+	if err := startZapret(); err != nil {
 		a.Log.Warnf("стратегия %s не запустилась, прежняя (%s) возвращена, но не стартует: %v", failedName, orDash(prevStrategy), err)
 		return
 	}
@@ -304,8 +304,14 @@ func (a *App) testStrategy(ctx context.Context, relDir string, s Strategy, gf za
 		e.Error = err.Error()
 		return e, nil //nolint:nilerr // strategy error is recorded in the ranking
 	}
-	killProcesses("winws.exe")
+	killWinws()
 	p, err := startWinws(cmdline, filepath.Join(relDir, "bin"), 8*time.Second)
+	if wfpInUse(err) {
+		// это сбой драйвера, а не стратегии: без сброса им же браковались бы все остальные
+		a.Log.Warnf("WinDivert не открыл фильтр (FWP_E_IN_USE) — перезагружаю драйвер")
+		removeWinDivert()
+		p, err = startWinws(cmdline, filepath.Join(relDir, "bin"), 8*time.Second)
+	}
 	if err != nil {
 		e.Error = err.Error()
 		return e, nil //nolint:nilerr // strategy error is recorded in the ranking
@@ -437,16 +443,16 @@ func (a *App) selectStrategy(ctx context.Context, relDir, current string, o sele
 	if err := stopService(zapretSvcName, 15*time.Second); err != nil {
 		return nil, nil, err
 	}
-	killProcesses("winws.exe")
+	killWinws()
 	applied := false
 	defer func() {
 		// После applyStrategy winws.exe — это уже процесс службы zapret: его не трогаем.
 		if applied {
 			return
 		}
-		killProcesses("winws.exe") // тестовый winws подбора
+		killWinws() // тестовый winws подбора
 		if wasRunning(prev) {
-			if err := startService(zapretSvcName); err != nil {
+			if err := startZapret(); err != nil {
 				a.Log.Warnf("не удалось вернуть службу zapret: %v", err)
 			}
 		}
@@ -527,8 +533,8 @@ func (a *App) heal(ctx context.Context, rep *HealthReport) {
 	if err := stopService(zapretSvcName, 15*time.Second); err != nil {
 		a.Log.Warnf("остановка zapret: %v", err)
 	}
-	killProcesses("winws.exe")
-	if err := startService(zapretSvcName); err != nil {
+	killWinws()
+	if err := startZapret(); err != nil {
 		a.Log.Warnf("перезапуск zapret: %v", err)
 	}
 	if sleepCtx(ctx, 3*time.Second) != nil {

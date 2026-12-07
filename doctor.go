@@ -82,7 +82,7 @@ func (a *App) runDoctor() int {
 	}
 
 	zinfo := queryService(zapretSvcName)
-	winws := processPIDs("winws.exe")
+	winws := winwsPIDs()
 	switch {
 	case !zinfo.Exists:
 		bad("службы zapret нет")
@@ -91,7 +91,7 @@ func (a *App) runDoctor() int {
 		bad("служба zapret: " + stateName(zinfo.State))
 		problems++
 	default:
-		ok(fmt.Sprintf("служба zapret работает (winws.exe pid %d)", zinfo.PID))
+		ok(fmt.Sprintf("служба zapret работает (%s pid %d)", zinfo.exeName(), zinfo.PID))
 	}
 	if len(winws) > 1 {
 		bad(fmt.Sprintf("запущено %d winws.exe — закройте general*.bat или другой обход", len(winws)))

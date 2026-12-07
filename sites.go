@@ -306,8 +306,8 @@ func restartZapretIfRunning() error {
 	if err := stopService(zapretSvcName, 15*time.Second); err != nil {
 		return err
 	}
-	killProcesses("winws.exe")
-	return startService(zapretSvcName)
+	killWinws()
+	return startZapret()
 }
 
 // forgetUnfixable убирает группы из «zapret не помогает»: после смены настроек их надо

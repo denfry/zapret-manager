@@ -182,6 +182,7 @@ func FuzzExtractWinwsArgs(f *testing.F) {
 	f.Add("\"winws.exe\" --x=%BIN% ^")
 	f.Add("%%%~dp0%%bin%")
 	f.Add("taskkill /IM \"winws.exe\"\r\n\"winws.exe\" --a=\"x&y\" ^& >nul 2>&1 | z")
+	f.Add(zapret2Bat)
 	f.Fuzz(func(t *testing.T, content string) {
 		args, err := ExtractWinwsArgs(content, sampleVars, `C:\r\`)
 		if err != nil {
@@ -223,4 +224,47 @@ func FuzzUnescapeCarets(f *testing.F) {
 			t.Fatalf("changed caret-free input: %q → %q", s, out)
 		}
 	})
+}
+
+// zapret2 (2.0.0+): winws2.exe, %LUA%, пустые строки между блоками --new внутри продолжения.
+const zapret2Bat = "start \"zapret: %~n0\" /min \"%BIN%winws2.exe\" --wf-tcp-out=443 %YoutubeWSOptions% ^\r\n" +
+	"\r\n" +
+	"--lua-init=@\"%LUA%blobs.lua\" ^\r\n" +
+	"\r\n" +
+	"%YoutubeWSProfile% ^\r\n" +
+	"--name=\"Discord Voice\" --filter-udp=50000-50100 --new\r\n" +
+	"\r\n" +
+	"echo after\r\n"
+
+func TestExtractLaunchZapret2(t *testing.T) {
+	vars := map[string]string{
+		"bin": `C:\r\bin\`, "lua": `C:\r\lua\`,
+		"youtubewsoptions": "--wf-tcp-empty=1", "youtubewsprofile": "--name=GooglevideoWS --new",
+	}
+	exe, args, err := ExtractLaunch(zapret2Bat, vars, `C:\r\`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe != "winws2.exe" {
+		t.Fatalf("exe = %q", exe)
+	}
+	want := `--wf-tcp-out=443 --wf-tcp-empty=1 --lua-init=@"C:\r\lua\blobs.lua" --name=GooglevideoWS --new --name="Discord Voice" --filter-udp=50000-50100 --new`
+	if args != want {
+		t.Fatalf("args:\n got %s\nwant %s", args, want)
+	}
+}
+
+func TestExtractLaunchWinws1(t *testing.T) {
+	exe, _, err := ExtractLaunch(sampleBat, sampleVars, `C:\zapret\releases\1.10.4\`)
+	if err != nil || exe != "winws.exe" {
+		t.Fatalf("exe=%q err=%v", exe, err)
+	}
+}
+
+// Пустая строка без ^ перед ней по-прежнему заканчивает логическую строку.
+func TestEmptyLineEndsLineWithoutContinuation(t *testing.T) {
+	got := logicalLines("a ^\r\n\r\nb\r\n\r\nc\r\n")
+	if len(got) < 3 || got[0] != "a b" || got[1] != "" || got[2] != "c" {
+		t.Fatalf("%q", got)
+	}
 }

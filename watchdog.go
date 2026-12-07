@@ -155,7 +155,7 @@ func (a *App) handlePause(now time.Time) bool {
 	a.Log.Eventf("пауза закончилась — включаю zapret")
 	a.updateState(func(s *State) { s.PausedUntil = time.Time{} })
 	_ = setServiceStartType(zapretSvcName, mgr.StartAutomatic)
-	if err := startService(zapretSvcName); err != nil {
+	if err := startZapret(); err != nil {
 		a.Log.Warnf("zapret: %v", err)
 	}
 	return false
@@ -180,7 +180,7 @@ func (a *App) ensureRunning() {
 		if info.StartType == mgr.StartDisabled {
 			_ = setServiceStartType(zapretSvcName, mgr.StartAutomatic)
 		}
-		if err := startService(zapretSvcName); err != nil {
+		if err := startZapret(); err != nil {
 			a.lastStartFail = time.Now()
 			a.Log.Warnf("zapret не запускается (%v) — следующая попытка через 5 минут", err)
 		}
@@ -214,12 +214,12 @@ func (a *App) periodicCheck(ctx context.Context, fails *int) time.Duration {
 			if info.StartType == mgr.StartDisabled {
 				_ = setServiceStartType(zapretSvcName, mgr.StartAutomatic)
 			}
-			if err := startService(zapretSvcName); err != nil {
+			if err := startZapret(); err != nil {
 				a.Log.Warnf("%v", err)
 			}
 			_ = sleepCtx(ctx, 3*time.Second)
-		case len(processPIDs("winws.exe")) > 1:
-			a.Log.Warnf("запущено несколько winws.exe — похоже, рядом запущен general*.bat или другой обход")
+		case len(winwsPIDs()) > 1:
+			a.Log.Warnf("запущено несколько winws — похоже, рядом запущен general*.bat или другой обход")
 		}
 
 		rep := a.checkNow(ctx)

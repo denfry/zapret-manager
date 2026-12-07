@@ -117,19 +117,44 @@ func buildCommandLine(relDir string, s Strategy, gf zapretfmt.GameFilter) (strin
 		return "", err
 	}
 	anyProto, tcp, udp := gf.Vars()
+	luaDir := filepath.Join(relDir, "lua") + `\`
+	wsOptions, wsProfile := zapretfmt.YoutubeWSVars(readYoutubeWSMode(relDir), luaDir)
 	vars := map[string]string{
 		"bin":           filepath.Join(relDir, "bin") + `\`,
 		"lists":         filepath.Join(relDir, "lists") + `\`,
 		"gamefilter":    anyProto,
 		"gamefiltertcp": tcp,
 		"gamefilterudp": udp,
+		// zapret2 (2.0.0+)
+		"lua":              luaDir,
+		"youtubewsoptions": wsOptions,
+		"youtubewsprofile": wsProfile,
 	}
-	args, err := batch.ExtractWinwsArgs(string(textutil.StripBOM(data)), vars, filepath.Clean(relDir)+`\`)
+	exeName, args, err := batch.ExtractLaunch(string(textutil.StripBOM(data)), vars, filepath.Clean(relDir)+`\`)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", filepath.Base(s.Path), err)
 	}
-	exe := filepath.Join(relDir, "bin", "winws.exe")
+	exe := filepath.Join(relDir, "bin", exeName)
+	if !fileExists(exe) {
+		// свой .bat из custom\ под zapret2 в релизе 1.x (или наоборот) — не ставим в службу заведомо мёртвую строку
+		return "", fmt.Errorf("%s: в релизе нет bin\\%s", filepath.Base(s.Path), exeName)
+	}
+	if exeName == "winws2.exe" {
+		// lua\blobs.lua называет .bin голыми именами — они ищутся в текущей папке. У службы
+		// она System32, поэтому, как service.bat, просим winws2 перейти в папку exe (bin\).
+		args = "--chdir " + args
+	}
 	return `"` + exe + `" ` + args, nil
+}
+
+// readYoutubeWSMode — режим YouTube WS релиза zapret2; нет файла — режим по умолчанию,
+// как в service.bat. Для релизов 1.x переменные не используются, значение неважно.
+func readYoutubeWSMode(relDir string) string {
+	data, err := os.ReadFile(filepath.Join(relDir, "utils", "youtube_ws.enabled"))
+	if err != nil {
+		return zapretfmt.DefaultYoutubeWSMode
+	}
+	return zapretfmt.ParseYoutubeWSMode(string(data))
 }
 
 // ---------- файлы настроек zapret в папке релиза (их же читает service.bat) ----------

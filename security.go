@@ -340,7 +340,9 @@ func isReleaseEntry(name string) bool {
 func (a *App) rootACLProblem() (aclReport, error) {
 	paths := []string{a.Root, a.path("zapret-manager.exe"), a.path("config.json"), a.releasesDir(), a.customDir()}
 	if relDir, _ := a.currentInstall(); relDir != "" && isWithin(relDir, a.Root) {
-		paths = append(paths, relDir, filepath.Join(relDir, "bin"), filepath.Join(relDir, "bin", "winws.exe"))
+		paths = append(paths, relDir, filepath.Join(relDir, "bin"), filepath.Join(relDir, "bin", "winws.exe"),
+			// zapret2: служба исполняет winws2.exe и Lua-скрипты (отсутствующие пути пропускаются ниже)
+			filepath.Join(relDir, "bin", "winws2.exe"), filepath.Join(relDir, "lua"))
 	}
 	var ownerProblem *aclReport
 	for i, p := range paths {

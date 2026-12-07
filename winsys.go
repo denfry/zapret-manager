@@ -35,6 +35,14 @@ type svcInfo struct {
 	ExitCode  uint32
 }
 
+// exeName — имя exe службы (winws.exe или winws2.exe) для вывода пользователю.
+func (i svcInfo) exeName() string {
+	if exe := batch.ExeFromCmdline(i.BinPath); exe != "" {
+		return filepath.Base(exe)
+	}
+	return "winws"
+}
+
 func stateName(s svc.State) string {
 	switch s {
 	case svc.Running:
@@ -184,6 +192,53 @@ func stopService(name string, timeout time.Duration) error {
 // startTimeout — сколько ждать перехода службы в RUNNING.
 const startTimeout = 15 * time.Second
 
+// serviceStoppedError — служба запустилась и тут же упала (или не дошла до RUNNING).
+type serviceStoppedError struct {
+	name    string
+	code    uint32 // Win32ExitCode
+	atStart bool   // остановилась, не дойдя до RUNNING
+}
+
+func (e *serviceStoppedError) Error() string {
+	if e.atStart {
+		return fmt.Sprintf("служба %s остановилась при запуске (код %d)", e.name, e.code)
+	}
+	return fmt.Sprintf("служба %s сразу остановилась (код %d)", e.name, e.code)
+}
+
+// fwpEInUse — FWP_E_IN_USE (0x8032000A, «The object is referenced by other objects so
+// cannot be deleted»): WinDivert не может открыть фильтр, потому что в WFP ещё висят
+// объекты прежнего запуска драйвера. Так winws не стартовал 07–08.12.2026 четыре с
+// половиной часа подряд; подбор при этом браковал все стратегии.
+const fwpEInUse = 0x8032000A
+
+// wfpInUse — сбой запуска из-за FWP_E_IN_USE: код выхода службы или вывод winws.
+func wfpInUse(err error) bool {
+	if err == nil {
+		return false
+	}
+	if se, ok := errors.AsType[*serviceStoppedError](err); ok && se.code == fwpEInUse {
+		return true
+	}
+	return strings.Contains(err.Error(), "referenced by other objects")
+}
+
+// startZapret запускает службу zapret. При FWP_E_IN_USE выгружает драйвер WinDivert
+// (как service.bat при удалении) и пробует ещё раз: winws загрузит его заново, и
+// драйвер зарегистрирует свои объекты WFP с чистого листа.
+func startZapret() error {
+	err := startService(zapretSvcName)
+	if !wfpInUse(err) {
+		return err
+	}
+	killWinws()
+	removeWinDivert()
+	if err2 := startService(zapretSvcName); err2 != nil {
+		return fmt.Errorf("%w (после перезагрузки драйвера WinDivert: %w)", err, err2)
+	}
+	return nil
+}
+
 // startService запускает службу и ждёт, пока она реально заработает (winws с кривыми
 // аргументами падает сразу — это тоже ловим).
 func startService(name string) error {
@@ -213,11 +268,11 @@ func startService(name string) error {
 			time.Sleep(1500 * time.Millisecond)
 			st2, err := s.Query()
 			if err == nil && st2.State != svc.Running {
-				return fmt.Errorf("служба %s сразу остановилась (код %d)", name, st2.Win32ExitCode)
+				return &serviceStoppedError{name: name, code: st2.Win32ExitCode}
 			}
 			return nil
 		case svc.Stopped:
-			return fmt.Errorf("служба %s остановилась при запуске (код %d)", name, st.Win32ExitCode)
+			return &serviceStoppedError{name: name, code: st.Win32ExitCode, atStart: true}
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -445,7 +500,23 @@ func killProcesses(exeName string) int { //nolint:unparam // mirrors processPIDs
 	return n
 }
 
-// winwsProc — winws.exe, запущенный для проверки стратегии. Сидит в Job Object
+// killWinws завершает winws.exe и winws2.exe (zapret2) — какой бы релиз ни стоял.
+func killWinws() {
+	for _, e := range batch.WinwsExes {
+		killProcesses(e)
+	}
+}
+
+// winwsPIDs — PID всех winws.exe и winws2.exe.
+func winwsPIDs() []uint32 {
+	var out []uint32
+	for _, e := range batch.WinwsExes {
+		out = append(out, processPIDs(e)...)
+	}
+	return out
+}
+
+// winwsProc — winws.exe (или winws2.exe), запущенный для проверки стратегии. Сидит в Job Object
 // с KILL_ON_JOB_CLOSE: если менеджер упадёт посреди подбора, winws умрёт вместе с ним.
 type winwsProc struct {
 	cmd   *exec.Cmd
@@ -480,7 +551,7 @@ func startWinws(cmdline, workDir string, readyTimeout time.Duration) (*winwsProc
 	if err := cmd.Start(); err != nil {
 		r.Close()
 		w.Close()
-		return nil, fmt.Errorf("не запустить winws.exe: %w", err)
+		return nil, fmt.Errorf("не запустить %s: %w", filepath.Base(exe), err)
 	}
 	w.Close()
 	p := &winwsProc{cmd: cmd, done: make(chan struct{})}
@@ -534,7 +605,7 @@ func startWinws(cmdline, workDir string, readyTimeout time.Duration) (*winwsProc
 		if out == "" {
 			out = "без вывода"
 		}
-		return nil, fmt.Errorf("winws.exe завершился сразу: %s", out)
+		return nil, fmt.Errorf("%s завершился сразу: %s", filepath.Base(exe), out)
 	case <-time.After(readyTimeout):
 		// сообщения нет, но процесс жив — считаем, что поймал трафик
 		return p, nil

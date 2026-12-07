@@ -23,7 +23,7 @@ import (
 
 // appVersion — версия программы; сборка релиза подставляет номер из тега:
 // -ldflags "-X main.appVersion=1.2.3".
-var appVersion = "1.2.1"
+var appVersion = "1.3.0"
 
 const (
 	managerSvcName = "zapret-manager"
@@ -416,7 +416,7 @@ func cmdStatus(_ context.Context, a *App, _ []string) int {
 	case !zi.Exists:
 		fmt.Println("служба zapret:   нет")
 	case zi.State == svc.Running:
-		fmt.Printf("служба zapret:   работает (winws.exe pid %d)\n", zi.PID)
+		fmt.Printf("служба zapret:   работает (%s pid %d)\n", zi.exeName(), zi.PID)
 	default:
 		fmt.Printf("служба zapret:   %s\n", stateName(zi.State))
 	}
@@ -744,7 +744,7 @@ func cmdOff(ctx context.Context, a *App, args []string) int {
 			a.updateState(func(st *State) { st.PausedUntil = time.Time{} })
 			return err
 		}
-		killProcesses("winws.exe")
+		killWinws()
 		// ручной запуск — чтобы после перезагрузки посреди паузы zapret сам не поднялся
 		return setServiceStartType(zapretSvcName, mgr.StartManual)
 	})
@@ -765,7 +765,7 @@ func cmdOn(ctx context.Context, a *App, _ []string) int {
 	err := a.withLockCtx(ctx, cliLockTimeout, func() error {
 		a.updateState(func(st *State) { st.PausedUntil = time.Time{} })
 		_ = setServiceStartType(zapretSvcName, mgr.StartAutomatic)
-		return startService(zapretSvcName)
+		return startZapret()
 	})
 	if err != nil {
 		return fail(err)
@@ -827,7 +827,7 @@ func cmdUninstall(_ context.Context, a *App, args []string) int {
 	}
 	if *all {
 		_ = stopService(zapretSvcName, 15*time.Second)
-		killProcesses("winws.exe")
+		killWinws()
 		if err := deleteService(zapretSvcName); err != nil {
 			fmt.Println("! служба zapret:", err)
 		} else {
